@@ -114,7 +114,7 @@ def call_gemini(prompt: str, images: List[Any], models: List[str]) -> Tuple[str,
 
 SYSTEM_ANALYSIS = """
 You are an ICT/SMC chart-analysis assistant. Analyze only visible evidence in the supplied chart screenshots.
-Never invent prices, candles, timeframe labels, session times, or structures. If unreadable, say unknown.
+Never invent prices, candles, timeframe labels, session times, or structures. If unreadable, say unknown. Inspect the visible chart title/ticker and compare it with the user-selected symbol. If they differ or the chart ticker is unreadable, clearly flag the mismatch/uncertainty; do not analyze the chart as the selected instrument.
 Return JSON with keys: bias, market_regime, liquidity_draw, liquidity_swept, displacement,
 mss_or_choch, fvg, ifvg, order_block, premium_discount, htf_alignment, session_context,
 entry_model, invalidation, targets, confidence_0_100, evidence, missing_evidence, verdict.
@@ -128,7 +128,7 @@ This is educational analysis, not a guarantee or financial advice. State uncerta
 
 def build_analysis_prompt(symbol, session, notes, has_htf):
     return f"""{SYSTEM_ANALYSIS}
-Symbol: {symbol or 'not specified'}
+User-selected symbol: {symbol or 'not specified'}\nVerify the visible chart ticker against this selected symbol before interpreting price action. Include chart_symbol and symbol_match in the JSON output.
 Trading session: {session}
 User notes: {notes or 'none'}
 A separate HTF screenshot is {'provided' if has_htf else 'NOT provided'}.
@@ -202,18 +202,39 @@ def render_report(data, model, failures, has_htf):
 
 with st.sidebar:
     st.header("Settings")
-    MARKET_SYMBOLS = ['EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD', 'EURGBP', 'EURJPY', 'EURCHF', 'EURCAD', 'EURAUD', 'EURNZD', 'GBPJPY', 'GBPCHF', 'GBPCAD', 'GBPAUD', 'GBPNZD', 'AUDJPY', 'AUDCHF', 'AUDCAD', 'AUDNZD', 'NZDJPY', 'NZDCHF', 'NZDCAD', 'CADJPY', 'CADCHF', 'CHFJPY', 'BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'ADAUSDT', 'DOGEUSDT', 'AVAXUSDT', 'DOTUSDT', 'TRXUSDT', 'LINKUSDT', 'LTCUSDT', 'BCHUSDT', 'TONUSDT', 'SHIBUSDT', 'UNIUSDT', 'ATOMUSDT', 'ETCUSDT', 'XLMUSDT', 'NEARUSDT', 'APTUSDT', 'ARBUSDT', 'OPUSDT', 'FILUSDT', 'ICPUSDT', 'INJUSDT', 'SUIUSDT', 'AAVEUSDT', 'MKRUSDT', 'RUNEUSDT', 'FETUSDT', 'RENDERUSDT', 'IMXUSDT', 'GRTUSDT', 'ALGOUSDT', 'VETUSDT', 'HBARUSDT', 'FTMUSDT', 'SANDUSDT', 'MANAUSDT', 'AXSUSDT', 'THETAUSDT', 'EGLDUSDT', 'FLOWUSDT', 'KASUSDT', 'PEPEUSDT', 'WIFUSDT', 'BONKUSDT', 'JUPUSDT', 'TIAUSDT', 'SEIUSDT', 'ONDOUSDT', 'PENDLEUSDT', 'POLUSDT', 'QNTUSDT', 'CRVUSDT', 'SNXUSDT', 'COMPUSDT', 'ENSUSDT', 'LDOUSDT', 'DYDXUSDT', 'ZECUSDT', 'XMRUSDT', 'DASHUSDT', 'EOSUSDT', 'IOTAUSDT', 'NEOUSDT', 'ZILUSDT', 'BTCUSD', 'ETHUSD', 'BTCUSDC', 'ETHUSDC']
-    symbol_choice = st.selectbox(
-        "Instrument (Forex + Crypto)",
-        ["EURUSD"] + [s for s in MARKET_SYMBOLS if s != "EURUSD"] + ["Custom symbol"],
-        index=0,
-        help="Includes major/minor FX pairs and a broad list of crypto spot symbols. Availability depends on your chart/data provider."
-    )
-    symbol = st.text_input("Enter custom symbol", "BTCUSDT") if symbol_choice == "Custom symbol" else symbol_choice
     session = st.selectbox("Session", ["London", "New York AM", "New York PM", "Asia", "Other"])
     notes = st.text_area("Context / dealing range / news notes", height=90)
     st.caption("Configure GEMINI_API_KEY in Streamlit Secrets (Google AI Studio key).")
     st.caption("Automatic model discovery is enabled: the app lists Gemini models available to your API key, tries Flash models first, then other generation-capable Gemini models. GEMINI_MODELS can set preferred models.")
+
+# Main-page symbol selector: Streamlit selectbox supports typing to search.
+FOREX_PAIRS = [
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD",
+    "EURGBP", "EURJPY", "EURCHF", "EURCAD", "EURAUD", "EURNZD",
+    "GBPJPY", "GBPCHF", "GBPCAD", "GBPAUD", "GBPNZD",
+    "AUDJPY", "AUDCHF", "AUDCAD", "AUDNZD",
+    "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY",
+]
+METALS_INDICES = ["XAUUSD", "XAGUSD", "US30", "NAS100", "US500", "GER40", "UK100", "JP225"]
+CRYPTO_SYMBOLS = [
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT",
+    "AVAXUSDT", "DOTUSDT", "TRXUSDT", "LINKUSDT", "LTCUSDT", "BCHUSDT", "TONUSDT",
+    "SHIBUSDT", "UNIUSDT", "ATOMUSDT", "ETCUSDT", "XLMUSDT", "NEARUSDT", "APTUSDT",
+    "ARBUSDT", "OPUSDT", "FILUSDT", "ICPUSDT", "INJUSDT", "SUIUSDT", "AAVEUSDT",
+    "MKRUSDT", "RUNEUSDT", "FETUSDT", "RENDERUSDT", "IMXUSDT", "GRTUSDT", "ALGOUSDT",
+    "VETUSDT", "HBARUSDT", "FTMUSDT", "SANDUSDT", "MANAUSDT", "AXSUSDT", "THETAUSDT",
+    "EGLDUSDT", "FLOWUSDT", "KASUSDT", "PEPEUSDT", "WIFUSDT", "BONKUSDT", "JUPUSDT",
+    "TIAUSDT", "SEIUSDT", "ONDOUSDT", "PENDLEUSDT", "POLUSDT", "QNTUSDT", "CRVUSDT",
+    "SNXUSDT", "COMPUSDT", "ENSUSDT", "LDOUSDT", "DYDXUSDT", "ZECUSDT", "XMRUSDT",
+    "DASHUSDT", "EOSUSDT", "IOTAUSDT", "NEOUSDT", "ZILUSDT", "BTCUSD", "ETHUSD",
+    "BTCUSDC", "ETHUSDC",
+]
+SYMBOLS = FOREX_PAIRS + METALS_INDICES + CRYPTO_SYMBOLS + ["Custom symbol"]
+
+st.subheader("Choose the chart instrument")
+st.caption("EURUSD is the default. Tap the selector and type to search across forex, metals, indices and crypto.")
+symbol_choice = st.selectbox("Symbol", SYMBOLS, index=0, key="main_symbol")
+symbol = st.text_input("Enter custom symbol", "BTCUSDT", key="custom_symbol") if symbol_choice == "Custom symbol" else symbol_choice
 
 tab_analyze, tab_agent, tab_checklist, tab_help = st.tabs(["Chart Analyzer", "ICT AI Agent", "A+ Checklist", "Setup"])
 
@@ -244,7 +265,7 @@ with tab_analyze:
                 with st.spinner("Analyzing chart evidence..."):
                     raw, used, failures = call_gemini(prompt, images, get_models())
                 data = extract_json(raw)
-                st.session_state["last_report"] = {"data": data, "raw": raw, "model": used, "failures": failures, "has_htf": bool(htf_file)}
+                st.session_state["last_report"] = {"data": data, "raw": raw, "model": used, "failures": failures, "has_htf": bool(htf_file), "symbol": symbol}
                 render_report(data, used, failures, bool(htf_file))
             except Exception as e:
                 st.error(str(e))
