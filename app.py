@@ -18,7 +18,7 @@ MODEL_NOT_FOUND_MARKERS = ("404", "not found", "model is not found", "not availa
 
 st.set_page_config(page_title=APP_TITLE, page_icon="📈", layout="wide")
 st.title("📈 ICT Reversal AI Detector V3 Fixed")
-st.caption("Android-friendly Streamlit dashboard • Gemini vision • ICT assistant")
+st.caption("Android-friendly Streamlit dashboard • Forex + Crypto symbols • Gemini vision • ICT assistant")
 
 def get_api_key() -> str:
     try:
@@ -202,7 +202,14 @@ def render_report(data, model, failures, has_htf):
 
 with st.sidebar:
     st.header("Settings")
-    symbol = st.text_input("Instrument", "EURUSD")
+    MARKET_SYMBOLS = ['EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD', 'EURGBP', 'EURJPY', 'EURCHF', 'EURCAD', 'EURAUD', 'EURNZD', 'GBPJPY', 'GBPCHF', 'GBPCAD', 'GBPAUD', 'GBPNZD', 'AUDJPY', 'AUDCHF', 'AUDCAD', 'AUDNZD', 'NZDJPY', 'NZDCHF', 'NZDCAD', 'CADJPY', 'CADCHF', 'CHFJPY', 'BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'ADAUSDT', 'DOGEUSDT', 'AVAXUSDT', 'DOTUSDT', 'TRXUSDT', 'LINKUSDT', 'LTCUSDT', 'BCHUSDT', 'TONUSDT', 'SHIBUSDT', 'UNIUSDT', 'ATOMUSDT', 'ETCUSDT', 'XLMUSDT', 'NEARUSDT', 'APTUSDT', 'ARBUSDT', 'OPUSDT', 'FILUSDT', 'ICPUSDT', 'INJUSDT', 'SUIUSDT', 'AAVEUSDT', 'MKRUSDT', 'RUNEUSDT', 'FETUSDT', 'RENDERUSDT', 'IMXUSDT', 'GRTUSDT', 'ALGOUSDT', 'VETUSDT', 'HBARUSDT', 'FTMUSDT', 'SANDUSDT', 'MANAUSDT', 'AXSUSDT', 'THETAUSDT', 'EGLDUSDT', 'FLOWUSDT', 'KASUSDT', 'PEPEUSDT', 'WIFUSDT', 'BONKUSDT', 'JUPUSDT', 'TIAUSDT', 'SEIUSDT', 'ONDOUSDT', 'PENDLEUSDT', 'POLUSDT', 'QNTUSDT', 'CRVUSDT', 'SNXUSDT', 'COMPUSDT', 'ENSUSDT', 'LDOUSDT', 'DYDXUSDT', 'ZECUSDT', 'XMRUSDT', 'DASHUSDT', 'EOSUSDT', 'IOTAUSDT', 'NEOUSDT', 'ZILUSDT', 'BTCUSD', 'ETHUSD', 'BTCUSDC', 'ETHUSDC']
+    symbol_choice = st.selectbox(
+        "Instrument (Forex + Crypto)",
+        ["EURUSD"] + [s for s in MARKET_SYMBOLS if s != "EURUSD"] + ["Custom symbol"],
+        index=0,
+        help="Includes major/minor FX pairs and a broad list of crypto spot symbols. Availability depends on your chart/data provider."
+    )
+    symbol = st.text_input("Enter custom symbol", "BTCUSDT") if symbol_choice == "Custom symbol" else symbol_choice
     session = st.selectbox("Session", ["London", "New York AM", "New York PM", "Asia", "Other"])
     notes = st.text_area("Context / dealing range / news notes", height=90)
     st.caption("Configure GEMINI_API_KEY in Streamlit Secrets (Google AI Studio key).")
