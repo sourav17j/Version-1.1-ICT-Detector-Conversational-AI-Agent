@@ -6,18 +6,20 @@ import streamlit as st
 from PIL import Image
 import google.generativeai as genai
 
-APP_TITLE = "ICT Reversal AI Detector V2"
+APP_TITLE = "ICT Reversal AI Detector V3 Fixed"
+# The first model is the replacement named in the user's Gemini 404 message.
+# Fallbacks are attempted only if available to the configured API key.
 DEFAULT_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
     "gemini-2.0-flash-lite",
 ]
 TRANSIENT_MARKERS = ("503", "502", "504", "overloaded", "unavailable", "temporarily")
 QUOTA_MARKERS = ("429", "quota", "rate limit", "resource_exhausted")
-SAFETY_MARKERS = ("403", "permission", "api key", "not found", "404")
+AUTH_MARKERS = ("403", "permission", "api key", "unauthorized", "invalid api key")
 
 st.set_page_config(page_title=APP_TITLE, page_icon="📈", layout="wide")
-st.title("📈 ICT Reversal AI Detector V2")
+st.title("📈 ICT Reversal AI Detector V3 Fixed")
 st.caption("Android-friendly Streamlit dashboard • Gemini vision • ICT assistant")
 
 def get_api_key() -> str:
@@ -72,12 +74,20 @@ def call_gemini(prompt: str, images: List[Any], models: List[str]) -> Tuple[str,
                 msg = str(exc)
                 failures.append(f"{model_name} attempt {attempt+1}: {msg[:260]}")
                 low = msg.lower()
-                # Retry only temporary service failures. Try next model for overload/quota.
+                # Retry temporary service failures once, then try the next model.
                 if any(marker in low for marker in TRANSIENT_MARKERS) and attempt == 0:
                     time.sleep(1.2)
                     continue
-                if any(marker in low for marker in SAFETY_MARKERS):
-                    raise RuntimeError(f"Gemini access/configuration error on {model_name}: {msg}") from exc
+                # A 404 commonly means this model ID is unavailable to this API key.
+                # Skip it and continue through the configured fallback list.
+                if "404" in low or "not found" in low or "model" in low and "does not exist" in low:
+                    break
+                # Authentication/permission errors affect every model, so stop early.
+                if any(marker in low for marker in AUTH_MARKERS):
+                    raise RuntimeError(
+                        f"Gemini authentication/permission error. Check GEMINI_API_KEY and API access: {msg}"
+                    ) from exc
+                # Quota limits may be model/project-wide; continue to the next model.
                 if any(marker in low for marker in QUOTA_MARKERS):
                     break
                 break
@@ -177,7 +187,7 @@ with st.sidebar:
     session = st.selectbox("Session", ["London", "New York AM", "New York PM", "Asia", "Other"])
     notes = st.text_area("Context / dealing range / news notes", height=90)
     st.caption("Configure GEMINI_API_KEY in Streamlit Secrets.")
-    st.caption("Model order can be overridden with GEMINI_MODELS (comma-separated).")
+    st.caption("Model order can be overridden with GEMINI_MODELS (comma-separated). The app skips unavailable model IDs.")
 
 tab_analyze, tab_agent, tab_checklist, tab_help = st.tabs(["Chart Analyzer", "ICT AI Agent", "A+ Checklist", "Setup"])
 
@@ -293,7 +303,7 @@ with tab_help:
 ```toml
 GEMINI_API_KEY = "YOUR_GOOGLE_AI_STUDIO_API_KEY"
 # Optional: comma-separated model IDs available to your key
-GEMINI_MODELS = "gemini-2.5-flash,gemini-2.0-flash,gemini-2.0-flash-lite"
+GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-2.5-flash-lite,gemini-2.0-flash-lite"
 ```
 4. Deploy, then open the Streamlit URL in Android Chrome and choose Add to Home screen.
 5. If a model ID is unavailable for your API key/region, replace it in `GEMINI_MODELS`.
