@@ -4,19 +4,17 @@ from typing import Any, Dict, List, Tuple
 
 import streamlit as st
 from PIL import Image
-import google.generativeai as genai
+from google import genai
 
 APP_TITLE = "ICT Reversal AI Detector V3 Fixed"
-# The first model is the replacement named in the user's Gemini 404 message.
-# Fallbacks are attempted only if available to the configured API key.
-DEFAULT_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash-lite",
-]
+# Current model IDs recommended for new Gemini API projects.
+# Availability still depends on the API key, project, region, and account limits.
+# Last-resort IDs only. The app first discovers models available to this API key.
+DEFAULT_MODELS = ["gemini-2.0-flash", "gemini-2.0-flash-lite"]
 TRANSIENT_MARKERS = ("503", "502", "504", "overloaded", "unavailable", "temporarily")
 QUOTA_MARKERS = ("429", "quota", "rate limit", "resource_exhausted")
-AUTH_MARKERS = ("403", "permission", "api key", "unauthorized", "invalid api key")
+AUTH_MARKERS = ("401", "403", "api key", "permission denied", "unauthorized", "invalid api key")
+MODEL_NOT_FOUND_MARKERS = ("404", "not found", "model is not found", "not available to")
 
 st.set_page_config(page_title=APP_TITLE, page_icon="📈", layout="wide")
 st.title("📈 ICT Reversal AI Detector V3 Fixed")
@@ -29,6 +27,7 @@ def get_api_key() -> str:
         return os.getenv("GEMINI_API_KEY", "")
 
 def get_models() -> List[str]:
+    """Optional user priority list; discovered models are appended automatically."""
     raw = ""
     try:
         raw = st.secrets.get("GEMINI_MODELS", "")
@@ -36,9 +35,28 @@ def get_models() -> List[str]:
         pass
     if not raw:
         raw = os.getenv("GEMINI_MODELS", "")
-    models = [x.strip() for x in str(raw).split(",") if x.strip()] if raw else DEFAULT_MODELS[:]
-    # Keep unique order; user can override with model IDs available to their API key.
-    return list(dict.fromkeys(models))
+    return list(dict.fromkeys(x.strip().removeprefix("models/") for x in str(raw).split(",") if x.strip()))
+
+def discover_models(client) -> Tuple[List[str], List[str]]:
+    """Discover every listed Gemini model that advertises generateContent support."""
+    found, notes = [], []
+    try:
+        for item in client.models.list():
+            name = str(getattr(item, "name", "") or "").removeprefix("models/")
+            if not name or "gemini" not in name.lower():
+                continue
+            actions = getattr(item, "supported_actions", None)
+            if actions and not any("generatecontent" in str(a).replace("_", "").lower() for a in actions):
+                continue
+            # Exclude embeddings and non-chat/image-generation-only model families.
+            if any(word in name.lower() for word in ("embedding", "aqa", " imagen", "tts", "robotics")):
+                continue
+            found.append(name)
+    except Exception as exc:
+        notes.append("Model discovery unavailable: " + str(exc)[:220])
+    # Fast/low-cost Flash models first, then other generative Gemini models.
+    found = sorted(set(found), key=lambda n: (0 if "flash-lite" in n.lower() else 1 if "flash" in n.lower() else 2, n))
+    return found, notes
 
 def image_to_part(uploaded):
     img = Image.open(uploaded).convert("RGB")
@@ -56,42 +74,43 @@ def extract_json(text: str) -> Dict[str, Any]:
     return {"raw_analysis": text}
 
 def call_gemini(prompt: str, images: List[Any], models: List[str]) -> Tuple[str, str, List[str]]:
+    """Try configured priorities, then every Gemini generateContent model exposed to this key."""
     key = get_api_key()
     if not key:
-        raise RuntimeError("Missing GEMINI_API_KEY. Add it in Streamlit Secrets.")
-    genai.configure(api_key=key)
-    failures = []
-    for model_name in models:
-        for attempt in range(2):
-            try:
-                model = genai.GenerativeModel(model_name)
-                response = model.generate_content([prompt] + images, generation_config={"temperature": 0.15})
-                text = getattr(response, "text", None)
-                if not text:
-                    raise RuntimeError("The model returned an empty response.")
-                return text, model_name, failures
-            except Exception as exc:
-                msg = str(exc)
-                failures.append(f"{model_name} attempt {attempt+1}: {msg[:260]}")
-                low = msg.lower()
-                # Retry temporary service failures once, then try the next model.
-                if any(marker in low for marker in TRANSIENT_MARKERS) and attempt == 0:
-                    time.sleep(1.2)
-                    continue
-                # A 404 commonly means this model ID is unavailable to this API key.
-                # Skip it and continue through the configured fallback list.
-                if "404" in low or "not found" in low or "model" in low and "does not exist" in low:
-                    break
-                # Authentication/permission errors affect every model, so stop early.
-                if any(marker in low for marker in AUTH_MARKERS):
-                    raise RuntimeError(
-                        f"Gemini authentication/permission error. Check GEMINI_API_KEY and API access: {msg}"
-                    ) from exc
-                # Quota limits may be model/project-wide; continue to the next model.
-                if any(marker in low for marker in QUOTA_MARKERS):
-                    break
-                break
-    raise RuntimeError("All configured Gemini models failed. " + " | ".join(failures[-4:]))
+        raise RuntimeError('Missing GEMINI_API_KEY. Add it in Streamlit Secrets: GEMINI_API_KEY = "your key"')
+
+    client = genai.Client(api_key=key)
+    discovered, discovery_notes = discover_models(client)
+    candidates = list(dict.fromkeys((models or []) + discovered + DEFAULT_MODELS))
+    failures = discovery_notes[:]
+    if not candidates:
+        raise RuntimeError("No Gemini generation models were found for this API key. Check Gemini API access and key project.")
+
+    for model_name in candidates:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=[prompt] + images,
+                config={"temperature": 0.15},
+            )
+            response_text = getattr(response, "text", None)
+            if response_text:
+                return response_text, model_name, failures
+            failures.append(f"{model_name}: empty response")
+        except Exception as exc:
+            msg = str(exc)
+            failures.append(f"{model_name}: {msg[:300]}")
+            low = msg.lower()
+            if any(marker in low for marker in AUTH_MARKERS):
+                raise RuntimeError("Gemini API key/access error. Check GEMINI_API_KEY and enable the Gemini API for its Google project. Details: " + msg[:400]) from exc
+            # Continue for model-specific 404, quota/rate-limit, overload and all other per-model failures.
+            continue
+
+    raise RuntimeError(
+        f"All {len(candidates)} discovered/configured Gemini model attempts failed. "
+        "This usually means API-key/project access, free-tier quota, or API billing/region restrictions. "
+        + " | ".join(failures[-8:])
+    )
 
 SYSTEM_ANALYSIS = """
 You are an ICT/SMC chart-analysis assistant. Analyze only visible evidence in the supplied chart screenshots.
@@ -186,8 +205,8 @@ with st.sidebar:
     symbol = st.text_input("Instrument", "EURUSD")
     session = st.selectbox("Session", ["London", "New York AM", "New York PM", "Asia", "Other"])
     notes = st.text_area("Context / dealing range / news notes", height=90)
-    st.caption("Configure GEMINI_API_KEY in Streamlit Secrets.")
-    st.caption("Model order can be overridden with GEMINI_MODELS (comma-separated). The app skips unavailable model IDs.")
+    st.caption("Configure GEMINI_API_KEY in Streamlit Secrets (Google AI Studio key).")
+    st.caption("Automatic model discovery is enabled: the app lists Gemini models available to your API key, tries Flash models first, then other generation-capable Gemini models. GEMINI_MODELS can set preferred models.")
 
 tab_analyze, tab_agent, tab_checklist, tab_help = st.tabs(["Chart Analyzer", "ICT AI Agent", "A+ Checklist", "Setup"])
 
@@ -302,11 +321,11 @@ with tab_help:
 3. In Streamlit app settings → Secrets, add:
 ```toml
 GEMINI_API_KEY = "YOUR_GOOGLE_AI_STUDIO_API_KEY"
-# Optional: comma-separated model IDs available to your key
-GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-2.5-flash-lite,gemini-2.0-flash-lite"
+# Optional: comma-separated preferred model IDs. Leave unset for automatic discovery.
+# GEMINI_MODELS = "gemini-flash-latest,gemini-flash-lite-latest"
 ```
 4. Deploy, then open the Streamlit URL in Android Chrome and choose Add to Home screen.
-5. If a model ID is unavailable for your API key/region, replace it in `GEMINI_MODELS`.
+5. The app automatically discovers models exposed to this API key; no model list is required. Optionally set `GEMINI_MODELS` to prioritize models.
 """)
-    st.warning("Free-tier limits, supported model IDs and availability vary by account and region. A fallback model is not guaranteed to have free quota.")
+    st.warning("Free-tier limits, supported model IDs and availability vary by account and region. A fallback model is not guaranteed to have free quota. If you still see 404, confirm that the Streamlit app is using the new ZIP/code and that the API key belongs to a project with Gemini API access.")
     st.markdown("**Important limitations:** chart interpretation is vision-model-assisted, not tick-accurate computer vision. Validate all levels manually. This app does not place trades or connect to a broker.")
